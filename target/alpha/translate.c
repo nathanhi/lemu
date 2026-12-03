@@ -4346,6 +4346,31 @@ static void gen_osf30_idle(DisasContext *s, CPUAlphaState *env, vaddr pc)
                       OSF_IDLE_WORD(INSN_RA(t[7]), extract32(t[6], 0, 16),
                                     sextract32(t[8], 0, 16), false));
 }
+
+/*
+ * The Jensen's ARC firmware (V4.31) takes the RTC date as valid only for
+ * the years 1993 to 2020, and stops the NT boot after any later one:
+ *
+ *   lda   t3,1993
+ *   ...                (3 insns)
+ *   lda   t4,2020
+ *   cmplt year,t3,t3
+ *   cmplt t4,year,year
+ *
+ * The firmware is compressed in its flash, so the translator raises the
+ * limit to 2079, the last year that the RTC counts from 1980 in two digits.
+ */
+#define ARC_YEAR_MIN        0x209f07c9      /* lda t3,1993 */
+#define ARC_YEAR_MAX        0x20bf07e4      /* lda t4,2020 */
+#define ARC_YEAR_MAX_2079   0x20bf081f      /* lda t4,2079 */
+
+static bool arc_year_check(DisasContext *s, CPUAlphaState *env, vaddr pc)
+{
+    /* Off RAM, translator_ldl_end() would record this word as code */
+    return tb_page_addr0(s->base.tb) != -1 &&
+           translator_is_same_page(&s->base, pc - 16) &&
+           translator_ldl_end(env, &s->base, pc - 16, MO_LE) == ARC_YEAR_MIN;
+}
 #endif
 
 static void alpha_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
@@ -4422,6 +4447,9 @@ static void alpha_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
         } else if ((insn & 0xfc000000) == 0x24000000) {   /* ldah */
             gen_osf30_idle(s, env, pc);
         }
+    }
+    if (insn == ARC_YEAR_MAX && arc_year_check(s, env, pc)) {
+        insn = ARC_YEAR_MAX_2079;
     }
 #endif
 
