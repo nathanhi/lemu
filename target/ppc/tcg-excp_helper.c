@@ -574,12 +574,13 @@ void HELPER(aix_idle)(CPUPPCState *env, int32_t crbit, target_ulong start)
 /*
  * Windows NT 4.0 has just enabled interrupts at the top of KiIdleLoop,
  * or NT 3.51 is at its back branch after HalProcessorIdle enabled them.
- * Halt when the DPC list head at r25 points to itself and the processor
- * block at r29 has no next thread at offset next.
+ * Halt when the DPC list head at register dpc_reg points to itself and
+ * the processor block at r29 has no next thread at offset next.
  */
-void HELPER(nt_idle)(CPUPPCState *env, target_ulong resume, int32_t next)
+void HELPER(nt_idle)(CPUPPCState *env, target_ulong resume, uint32_t dpc_reg,
+                     int32_t next)
 {
-    target_ulong dpc = env->gpr[25];
+    target_ulong dpc = env->gpr[dpc_reg];
     uint32_t val;
 
     if (os_idle_quiet(env) &&

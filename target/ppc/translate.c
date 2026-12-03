@@ -5293,6 +5293,7 @@ static const uint32_t nt_idle_loop[][2] = {
     { 0x2c1f0000, 0xffffffff },     /* cmpwi r31,0 */
     { 0x41820000, 0xffff0003 },     /* beq   idle */
 };
+#define NT_IDLE_DPC     4
 #define NT_IDLE_NEXT    10
 
 /*
@@ -5325,6 +5326,36 @@ static const uint32_t nt351_idle_loop[][2] = {
     { 0x7e028378, 0xffffffff },     /* mr    r2,r16 */
     { 0x4bffffac, 0xffffffff },     /* b     loop */
 };
+
+/*
+ * Another NT 3.51 build keeps the DPC list in r14, sets it again after
+ * SwapContext and has no isync after HalProcessorIdle.
+ */
+static const uint32_t nt351_r14_idle_loop[][2] = {
+    { 0x7e200124, 0xffffffff },     /* mtmsr r17           disable */
+    { 0x806e0000, 0xffffffff },     /* lwz   r3,0(r14)     DPC list */
+    { 0x7c037000, 0xffffffff },     /* cmpw  r3,r14        empty */
+    { 0x41820000, 0xffff0003 },     /* beq   1f */
+    { 0x7ddf7378, 0xffffffff },     /* mr    r31,r14 */
+    { 0x48000001, 0xfc000003 },     /* bl    KiProcessDpcList */
+    { 0x9ae00000, 0xffff0000 },     /* stb   r23,DispatchInterrupt */
+    { 0x83fd0000, 0xffff0000 },     /* 1: lwz r31,n(r29)   next thread */
+    { 0x2c1f0000, 0xffffffff },     /* cmpwi r31,0 */
+    { 0x41820000, 0xffff0003 },     /* beq   idle */
+    { 0x7e400124, 0xffffffff },     /* mtmsr r18           enable */
+    { 0x83dd0000, 0xffff0000 },     /* lwz   r30,n(r29)    this thread */
+    { 0x92fd0000, 0xffff0000 },     /* stw   r23,n(r29)    next thread */
+    { 0x93fd0000, 0xffff0000 },     /* stw   r31,n(r29)    this thread */
+    { 0x48000001, 0xfc000003 },     /* bl    SwapContext */
+    { 0x39dd0000, 0xffff0000 },     /* addi  r14,r29,n     DPC list */
+    { 0x4bffffc0, 0xffffffff },     /* b     loop */
+    { 0x7e6903a6, 0xffffffff },     /* idle: mtctr r19     HalProcessorIdle */
+    { 0x7e82a378, 0xffffffff },     /* mr    r2,r20        its TOC */
+    { 0x4e800421, 0xffffffff },     /* bctrl */
+    { 0x7e028378, 0xffffffff },     /* mr    r2,r16 */
+    { 0x4bffffac, 0xffffffff },     /* b     loop */
+};
+#define NT351_IDLE_DPC  1
 #define NT351_IDLE_NEXT 7
 
 /*
@@ -5411,6 +5442,7 @@ static void gen_nt_idle(DisasContext *ctx, CPUPPCState *env, MemOp mo_endian)
     if (idle_loop_match(ctx, env, mo_endian, ctx->cia, nt_idle_loop,
                         ARRAY_SIZE(nt_idle_loop), w)) {
         gen_helper_nt_idle(tcg_env, tcg_constant_tl(ctx->base.pc_next),
+                           tcg_constant_i32(IDLE_RA(w[NT_IDLE_DPC])),
                            tcg_constant_i32(IDLE_D(w[NT_IDLE_NEXT])));
     }
 }
@@ -5425,6 +5457,7 @@ static void gen_le_idle(DisasContext *ctx, CPUPPCState *env, uint32_t insn,
     const int sol_len = ARRAY_SIZE(sol_idle_loop);
     const int os2_len = ARRAY_SIZE(os2_idle_loop);
     const int nt351_len = ARRAY_SIZE(nt351_idle_loop);
+    QEMU_BUILD_BUG_ON(ARRAY_SIZE(nt351_r14_idle_loop) != nt351_len);
     uint32_t w[MAX_CONST(ARRAY_SIZE(os2_idle_loop),
                          ARRAY_SIZE(nt351_idle_loop))];
     target_ulong start;
@@ -5456,9 +5489,12 @@ static void gen_le_idle(DisasContext *ctx, CPUPPCState *env, uint32_t insn,
     } else if (insn == nt351_idle_loop[nt351_len - 1][0]) {
         start = ctx->cia - 4 * (nt351_len - 1);
         if (idle_loop_match(ctx, env, mo_endian, start, nt351_idle_loop,
+                            nt351_len, w) ||
+            idle_loop_match(ctx, env, mo_endian, start, nt351_r14_idle_loop,
                             nt351_len, w)) {
             translator_io_start(&ctx->base);
             gen_helper_nt_idle(tcg_env, tcg_constant_tl(start),
+                               tcg_constant_i32(IDLE_RA(w[NT351_IDLE_DPC])),
                                tcg_constant_i32(IDLE_D(w[NT351_IDLE_NEXT])));
         }
     }
