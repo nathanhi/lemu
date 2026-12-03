@@ -15336,12 +15336,18 @@ static void gen_nt31_idle(DisasContext *ctx, CPUMIPSState *env)
     ctx->base.is_jmp = DISAS_TOO_MANY;
 }
 
-/* Before the mtc0 that disables interrupts, let helper_nt_idle halt */
+/*
+ * Before the mtc0 that disables interrupts, let helper_nt_idle halt. This
+ * runs before decode_opc() fetches the instruction, so it reads it itself.
+ */
 static void gen_nt351_idle(DisasContext *ctx, CPUMIPSState *env)
 {
     uint32_t insn;
 
-    if (nt_idle_match(ctx, env, nt351_idle_loop, ARRAY_SIZE(nt351_idle_loop),
+    insn = translator_ldl_end(env, &ctx->base, ctx->base.pc_next,
+                              mo_endian(ctx));
+    if (insn == nt351_idle_loop[0][0] &&
+        nt_idle_match(ctx, env, nt351_idle_loop, ARRAY_SIZE(nt351_idle_loop),
                       &insn)) {
         save_cpu_state(ctx, 1);
         gen_helper_nt351_idle(tcg_env, tcg_constant_tl(ctx->base.pc_next),
@@ -15363,7 +15369,7 @@ static void mips_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
     } else if (!(ctx->hflags & MIPS_HFLAG_M16)) {
         insn_bytes = 4;
 #if !defined(CONFIG_USER_ONLY)
-        if (ctx->nt_idle && ctx->opcode == nt351_idle_loop[0][0] && !is_slot) {
+        if (ctx->nt_idle && !is_slot) {
             gen_nt351_idle(ctx, env);
         }
 #endif
